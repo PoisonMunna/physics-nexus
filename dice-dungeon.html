@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dice Dungeon</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=MedievalSharp&family=Cinzel:wght@700&family=Nunito:wght@700;800&display=swap');
+*{margin:0;padding:0;box-sizing:border-box;}
+body{background:#080510;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;font-family:'Nunito',sans-serif;overflow:hidden;}
+#gc{position:relative;border-radius:12px;box-shadow:0 0 60px rgba(180,100,255,0.35);border:2px solid rgba(180,100,255,0.25);}
+canvas{display:block;border-radius:12px;}
+#ls{position:absolute;top:0;left:0;width:100%;height:100%;background:linear-gradient(160deg,#080510,#100815);display:flex;flex-direction:column;justify-content:center;align-items:center;z-index:100;border-radius:12px;}
+.gt{font-family:'Cinzel',serif;font-size:clamp(2rem,7vw,4rem);color:#cc88ff;text-shadow:0 0 30px #aa44ff;margin-bottom:8px;letter-spacing:3px;text-align:center;}
+.gsub{color:rgba(180,100,255,0.55);font-size:0.88rem;margin-bottom:2rem;letter-spacing:2px;}
+.bw{width:260px;height:6px;background:rgba(180,100,255,0.15);border-radius:10px;margin-bottom:1.5rem;overflow:hidden;}
+.bf{height:100%;background:linear-gradient(90deg,#7700cc,#cc44ff);width:0%;transition:width 0.3s;box-shadow:0 0 10px #aa44ff;}
+#lt{color:rgba(180,100,255,0.55);font-size:0.78rem;margin-bottom:2rem;letter-spacing:2px;}
+.btn{padding:12px 38px;border:2px solid #cc44ff;background:rgba(180,100,255,0.1);font-family:'Cinzel',serif;font-size:1rem;cursor:pointer;transition:all 0.3s;opacity:0;transform:translateY(20px);color:#cc88ff;letter-spacing:3px;border-radius:8px;}
+.btn.show{opacity:1;transform:translateY(0);}
+.btn:hover{background:rgba(180,100,255,0.22);box-shadow:0 0 25px rgba(180,100,255,0.5);}
+.ov{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.97);border:2px solid rgba(180,100,255,0.4);border-radius:12px;padding:32px;text-align:center;color:#cc88ff;display:none;z-index:20;width:min(400px,92%);}
+.ov h2{font-family:'Cinzel',serif;font-size:2rem;margin-bottom:12px;text-shadow:0 0 20px #aa44ff;}
+.ov p{margin:8px 0;font-size:0.95rem;line-height:1.6;}
+.ov .hint{margin-top:15px;opacity:0.5;font-size:0.78rem;}
+</style>
+</head>
+<body>
+<div id="gc">
+  <div id="ls">
+    <div class="gt">DICE<br>DUNGEON</div>
+    <div class="gsub">ROLL. MOVE. SURVIVE.</div>
+    <div class="bw"><div class="bf" id="lb"></div></div>
+    <div id="lt">Shuffling dungeon...</div>
+    <button class="btn" id="sb">ENTER DUNGEON</button>
+  </div>
+  <canvas id="c"></canvas>
+  <div class="ov" id="ov">
+    <h2 id="ot">Battle!</h2>
+    <p id="o1"></p><p id="o2"></p><p id="o3"></p>
+    <div class="hint" id="oh">Click to continue</div>
+  </div>
+</div>
+<script>
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+const W=680,H=600;canvas.width=W;canvas.height=H;
+document.getElementById('gc').style.width=W+'px';
+
+const COLS=8,ROWS=6,CELL=70,BOARD_X=20,BOARD_Y=80;
+let gs='loading',floor=1,score=0,gold=0;
+let player,cells=[],particles=[];
+let diceVal=0,diceRolling=false,diceAnim=0;
+let msgQueue=[],currentMsg=null,msgTimer=0;
+let animating=false;
+
+const TILE_TYPES={
+  empty:{col:'#1a1230',border:'#332255'},
+  monster:{col:'#2a0a0a',border:'#aa2222'},
+  treasure:{col:'#1a1a05',border:'#aa8822'},
+  trap:{col:'#0a1a0a',border:'#225522'},
+  heal:{col:'#05101a',border:'#225588'},
+  stairs:{col:'#1a0a2a',border:'#6622aa'},
+  start:{col:'#0a1a1a',border:'#224422'},
+};
+const MONSTERS=[
+  {name:'Goblin',hp:3,atk:2,def:0,xp:10,gold:5,emoji:'👺'},
+  {name:'Skeleton',hp:5,atk:3,def:1,xp:20,gold:10,emoji:'💀'},
+  {name:'Troll',hp:8,atk:5,def:2,xp:40,gold:25,emoji:'👹'},
+  {name:'Dragon',hp:15,atk:8,def:3,xp:100,gold:80,emoji:'🐉'},
+];
+
+function makeBoard(){
+  cells=[];
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    const i=r*COLS+c;
+    let type='empty';
+    if(i===0)type='start';
+    else if(i===COLS*ROWS-1)type='stairs';
+    else{
+      const roll=Math.random();
+      if(roll<0.22)type='monster';
+      else if(roll<0.32)type='treasure';
+      else if(roll<0.38)type='trap';
+      else if(roll<0.44)type='heal';
+    }
+    const monsterI=type==='monster'?Math.min(Math.floor(Math.random()*(floor+1)),MONSTERS.length-1):null;
+    cells.push({r,c,x:BOARD_X+c*CELL,y:BOARD_Y+r*CELL,type,visited:i===0,monsterI,loot:type==='treasure'?Math.floor(Math.random()*20+10)*floor:0,revealed:i===0||i===COLS*ROWS-1});
+  }
+}
+
+function initPlayer(){
+  player={pos:0,hp:20,maxHp:20,atk:4,def:1,xp:0,level:1,gold:0,moves:0};
+}
+
+function rollDice(){
+  if(diceRolling||animating||currentMsg)return;
+  diceRolling=true;diceAnim=0;
+  let rolls=0;
+  const iv=setInterval(()=>{
+    diceVal=Math.floor(Math.random()*6)+1;diceAnim++;rolls++;
+    if(rolls>12){clearInterval(iv);diceRolling=false;movePlayer(diceVal);}
+  },80);
+}
+
+function movePlayer(steps){
+  animating=true;
+  let moved=0;
+  function step(){
+    if(moved>=steps||player.pos>=cells.length-1){animating=false;landOnCell(player.pos);return;}
+    player.pos=Math.min(player.pos+1,cells.length-1);
+    player.moves++;
+    cells[player.pos].revealed=true;cells[player.pos].visited=true;
+    moved++;setTimeout(step,120);
+  }
+  step();
+}
+
+function landOnCell(pos){
+  const cell=cells[pos];
+  cell.visited=true;
+  if(cell.type==='monster'&&cell.monsterI!==null&&!cell.cleared){
+    const m={...MONSTERS[cell.monsterI]};
+    fightMonster(m,cell);
+  }else if(cell.type==='treasure'&&!cell.cleared){
+    const g=cell.loot;gold+=g;score+=g*2;cell.cleared=true;
+    showMsg('💰 Found '+g+' gold!','You pocket the shiny treasure.','Score +'+g*2);
+  }else if(cell.type==='trap'&&!cell.cleared){
+    const dmg=Math.floor(Math.random()*4+2)*floor;
+    player.hp=Math.max(0,player.hp-dmg);cell.cleared=true;
+    for(let i=0;i<12;i++)particles.push(makePart(cell.x+CELL/2,cell.y+CELL/2,'#44ff44'));
+    showMsg('🪤 TRAP!','You take '+dmg+' damage!','HP: '+player.hp+'/'+player.maxHp);
+    if(player.hp<=0)setTimeout(gameOver,800);
+  }else if(cell.type==='heal'&&!cell.cleared){
+    const h=Math.floor(Math.random()*6+4);player.hp=Math.min(player.maxHp,player.hp+h);cell.cleared=true;
+    for(let i=0;i<12;i++)particles.push(makePart(cell.x+CELL/2,cell.y+CELL/2,'#44aaff'));
+    showMsg('✨ Magic Fountain!','You drink and recover '+h+' HP!','HP: '+player.hp+'/'+player.maxHp);
+  }else if(cell.type==='stairs'){
+    score+=200*floor;floor++;
+    showMsg('🪜 Next Floor!','You descend deeper...','Floor '+floor+' Score +'+200*(floor-1),()=>{makeBoard();player.pos=0;player.hp=Math.min(player.maxHp,player.hp+5);});
+  }
+}
+
+function fightMonster(m,cell){
+  let log='';let rounds=0;let mhp=m.hp;
+  while(mhp>0&&player.hp>0&&rounds<20){
+    // Player attacks
+    const patk=Math.max(1,player.atk+Math.floor(Math.random()*3)-1-m.def);
+    mhp-=patk;log+='⚔ You deal '+patk+'dmg. ';
+    if(mhp<=0)break;
+    // Monster attacks
+    const matk=Math.max(1,m.atk+Math.floor(Math.random()*3)-1-player.def);
+    player.hp=Math.max(0,player.hp-matk);log+='👺 '+m.name+' deals '+matk+'dmg. ';
+    rounds++;
+  }
+  if(mhp<=0){
+    player.xp+=m.xp;gold+=m.gold;score+=m.xp*10*floor;cell.cleared=true;
+    // Level up check
+    if(player.xp>=player.level*50){player.level++;player.maxHp+=5;player.hp=Math.min(player.maxHp,player.hp+5);player.atk++;
+      showMsg('⚡ LEVEL UP! You are now level '+player.level,'Max HP +5, ATK +1','Defeated '+m.name+' | +'+m.xp+' XP | +'+m.gold+' gold');
+    }else{
+      showMsg('⚔ Victory! Defeated '+m.name,'Gained '+m.xp+' XP and '+m.gold+' gold','HP remaining: '+player.hp+'/'+player.maxHp);
+    }
+    for(let i=0;i<15;i++)particles.push(makePart(cells[player.pos].x+CELL/2,cells[player.pos].y+CELL/2,'#ffcc00'));
+  }else{
+    showMsg('💀 DEFEATED','The '+m.name+' kills you!','Game Over - Score: '+score,gameOver);
+  }
+  if(player.hp<=0)setTimeout(gameOver,1200);
+}
+
+function showMsg(title,line1,line2,cb){
+  gs='message';
+  document.getElementById('ov').style.display='block';
+  document.getElementById('ot').textContent=title;
+  document.getElementById('o1').textContent=line1||'';
+  document.getElementById('o2').textContent=line2||'';
+  document.getElementById('o3').textContent='';
+  document.getElementById('oh').textContent='Click to continue';
+  currentMsg={cb};
+}
+
+function gameOver(){
+  gs='over';
+  document.getElementById('ov').style.display='block';
+  document.getElementById('ot').textContent='☠ GAME OVER';
+  document.getElementById('o1').textContent='Floor reached: '+floor;
+  document.getElementById('o2').textContent='Gold: '+gold+' | Score: '+score;
+  document.getElementById('o3').textContent='';
+  document.getElementById('oh').textContent='Click to play again';
+  currentMsg=null;
+}
+
+function makePart(x,y,col){
+  return{x,y,color:col,vx:(Math.random()-0.5)*6,vy:Math.random()*-5-2,life:30,maxLife:30,size:Math.random()*5+2,
+    update(){this.x+=this.vx;this.y+=this.vy;this.vy+=0.2;this.life--;},
+    draw(){ctx.save();ctx.globalAlpha=this.life/this.maxLife;ctx.fillStyle=this.color;ctx.beginPath();ctx.arc(this.x,this.y,this.size,0,Math.PI*2);ctx.fill();ctx.restore();}};
+}
+
+function drawBoard(){
+  // Board bg
+  ctx.fillStyle='#0f0c20';ctx.beginPath();ctx.roundRect(BOARD_X-5,BOARD_Y-5,COLS*CELL+10,ROWS*CELL+10,8);ctx.fill();
+  cells.forEach((cell,i)=>{
+    const t=TILE_TYPES[cell.type]||TILE_TYPES.empty;
+    const isPlayer=i===player.pos;
+    ctx.save();
+    if(isPlayer){ctx.shadowBlur=15;ctx.shadowColor='#ffffff';}
+    ctx.fillStyle=cell.revealed?t.col:'#080510';
+    ctx.strokeStyle=cell.revealed?t.border:'#1a1430';
+    ctx.lineWidth=isPlayer?3:1.5;
+    ctx.beginPath();ctx.roundRect(cell.x+2,cell.y+2,CELL-4,CELL-4,5);ctx.fill();ctx.stroke();
+    if(cell.revealed){
+      ctx.font='20px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+      const cx=cell.x+CELL/2,cy=cell.y+CELL/2;
+      if(cell.type==='monster'&&!cell.cleared&&cell.monsterI!==null)ctx.fillText(MONSTERS[cell.monsterI].emoji,cx,cy);
+      else if(cell.type==='treasure'&&!cell.cleared)ctx.fillText('💰',cx,cy);
+      else if(cell.type==='trap'&&!cell.cleared)ctx.fillText('🪤',cx,cy);
+      else if(cell.type==='heal'&&!cell.cleared)ctx.fillText('✨',cx,cy);
+      else if(cell.type==='stairs')ctx.fillText('🪜',cx,cy);
+      else if(cell.type==='start')ctx.fillText('🚪',cx,cy);
+      else if(cell.cleared&&cell.type!=='empty'&&cell.type!=='start'){ctx.globalAlpha=0.3;ctx.fillText('✓',cx,cy);}
+      // Cell number
+      ctx.globalAlpha=0.3;ctx.fillStyle='#ffffff';ctx.font='8px Nunito';ctx.fillText(i+1,cell.x+6,cell.y+12);
+    }else{ctx.fillStyle='rgba(100,60,200,0.3)';ctx.fillText('?',cell.x+CELL/2,cell.y+CELL/2);}
+    // Player token
+    if(isPlayer){
+      ctx.globalAlpha=1;
+      ctx.shadowBlur=15;ctx.shadowColor='#ffffff';
+      ctx.font='22px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.fillText('🧙',cell.x+CELL/2,cell.y+CELL/2+2);
+    }
+    ctx.restore();
+  });
+}
+
+function drawHUD(){
+  // Top bar
+  ctx.fillStyle='#0c0a1a';ctx.fillRect(0,0,W,BOARD_Y-5);
+  ctx.strokeStyle='rgba(180,100,255,0.2)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,BOARD_Y-5);ctx.lineTo(W,BOARD_Y-5);ctx.stroke();
+  // Player stats
+  const stats=[['❤','HP',player.hp+'/'+player.maxHp,'#ff4466'],['⚔','ATK',player.atk,'#ff8844'],['🛡','DEF',player.def,'#44aaff'],['⭐','LVL',player.level,'#ffcc44'],['💰','GOLD',gold,'#ffdd00'],['🏆','SCORE',score,'#cc88ff']];
+  stats.forEach((s,i)=>{
+    const sx=15+i*110;
+    ctx.fillStyle=s[3];ctx.font='10px Nunito';ctx.textAlign='left';ctx.fillText(s[0]+' '+s[1],sx,22);
+    ctx.font='bold 18px Nunito';ctx.fillStyle='#ffffff';ctx.fillText(s[2],sx,44);
+  });
+  // HP bar
+  const hpFrac=player.hp/player.maxHp;
+  ctx.fillStyle='rgba(255,50,50,0.2)';ctx.beginPath();ctx.roundRect(15,52,200,8,4);ctx.fill();
+  ctx.fillStyle=hpFrac>0.5?'#44ff88':hpFrac>0.25?'#ffcc00':'#ff4444';
+  ctx.beginPath();ctx.roundRect(15,52,200*hpFrac,8,4);ctx.fill();
+  // XP bar
+  const xpFrac=Math.min(1,player.xp/(player.level*50));
+  ctx.fillStyle='rgba(180,100,255,0.2)';ctx.beginPath();ctx.roundRect(220,52,200,8,4);ctx.fill();
+  ctx.fillStyle='#aa44ff';ctx.beginPath();ctx.roundRect(220,52,200*xpFrac,8,4);ctx.fill();
+  ctx.fillStyle='rgba(180,100,255,0.5)';ctx.font='9px Nunito';ctx.textAlign='left';ctx.fillText('XP '+player.xp+'/'+(player.level*50),222,50);
+  // Floor indicator
+  ctx.fillStyle='#cc88ff';ctx.font='bold 14px Cinzel';ctx.textAlign='right';ctx.fillText('FLOOR '+floor,W-15,44);
+  // Bottom bar - dice + instructions
+  const by=BOARD_Y+ROWS*CELL+10;
+  ctx.fillStyle='#0c0a1a';ctx.fillRect(0,by,W,H-by);
+  ctx.strokeStyle='rgba(180,100,255,0.2)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,by);ctx.lineTo(W,by);ctx.stroke();
+  // Dice
+  drawDice(W/2-30,by+8,60);
+  ctx.fillStyle='rgba(200,150,255,0.6)';ctx.font='11px Nunito';ctx.textAlign='center';
+  ctx.fillText(diceRolling?'Rolling...':animating?'Moving...':currentMsg?'Click overlay to continue':'Click dice or press SPACE to roll',W/2,by+80);
+  // Move counter
+  ctx.fillStyle='rgba(180,100,255,0.4)';ctx.font='10px Nunito';ctx.textAlign='right';
+  ctx.fillText('Moves: '+player.moves,W-15,by+80);
+}
+
+function drawDice(x,y,size){
+  // Dice body
+  const dg=ctx.createLinearGradient(x,y,x+size,y+size);
+  dg.addColorStop(0,'#3a2255');dg.addColorStop(1,'#1a0a2a');
+  ctx.fillStyle=dg;ctx.shadowBlur=diceRolling?20:10;ctx.shadowColor='#aa44ff';
+  ctx.strokeStyle='#cc88ff';ctx.lineWidth=2;
+  ctx.beginPath();ctx.roundRect(x,y,size,size,10);ctx.fill();ctx.stroke();ctx.shadowBlur=0;
+  // Dots
+  if(diceVal>0){
+    const dotPos={
+      1:[[0.5,0.5]],2:[[0.25,0.25],[0.75,0.75]],3:[[0.25,0.25],[0.5,0.5],[0.75,0.75]],
+      4:[[0.25,0.25],[0.75,0.25],[0.25,0.75],[0.75,0.75]],
+      5:[[0.25,0.25],[0.75,0.25],[0.5,0.5],[0.25,0.75],[0.75,0.75]],
+      6:[[0.25,0.2],[0.75,0.2],[0.25,0.5],[0.75,0.5],[0.25,0.8],[0.75,0.8]]
+    };
+    ctx.fillStyle='#ffffff';ctx.shadowBlur=5;ctx.shadowColor='#cc88ff';
+    (dotPos[diceVal]||[]).forEach(([dx,dy])=>{ctx.beginPath();ctx.arc(x+size*dx,y+size*dy,size*0.08,0,Math.PI*2);ctx.fill();});
+    ctx.shadowBlur=0;
+  }
+}
+
+let lastTime=0;
+function loop(now){
+  const dt=Math.min(now-lastTime,50);lastTime=now;
+  particles.forEach((p,i)=>{p.update();if(p.life<=0)particles.splice(i,1);});
+  ctx.fillStyle='#080510';ctx.fillRect(0,0,W,H);
+  if(gs!=='loading'){drawBoard();drawHUD();particles.forEach(p=>p.draw());}
+  requestAnimationFrame(loop);
+}
+
+canvas.addEventListener('click',e=>{
+  if(gs==='message'){
+    const cb=currentMsg?.cb;currentMsg=null;
+    document.getElementById('ov').style.display='none';
+    gs='playing';if(cb)cb();return;
+  }
+  if(gs==='over'){floor=1;score=0;gold=0;initPlayer();makeBoard();document.getElementById('ov').style.display='none';gs='playing';return;}
+  if(gs==='playing')rollDice();
+});
+document.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(gs==='playing')rollDice();}});
+
+function startGame(){
+  document.getElementById('ls').style.display='none';
+  initPlayer();makeBoard();gs='playing';requestAnimationFrame(loop);
+}
+(function(){
+  const msgs=['Shuffling dungeon...','Placing monsters...','Hiding treasure...','Enter if you dare!'];
+  let prog=0,mi=0;const iv=setInterval(()=>{prog+=Math.random()*20+5;if(prog>100)prog=100;document.getElementById('lb').style.width=prog+'%';if(mi<msgs.length-1&&prog>(mi+1)*25){mi++;document.getElementById('lt').textContent=msgs[mi];}if(prog>=100){clearInterval(iv);document.getElementById('sb').classList.add('show');}},200);
+})();
+document.getElementById('sb').addEventListener('click',startGame);
+</script>
+</body>
+</html>
